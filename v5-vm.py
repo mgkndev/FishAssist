@@ -645,14 +645,10 @@ def main():
             if s_yem >= lure_limit:
                 print(f"\n[DONE] Reached {lure_limit} lure limit. Closing game...")
                 os.system("taskkill /f /im PixelWorlds.exe")
-                print("Computer will sleep in 30 seconds...")
+                print("Computer will shutdown in 30 seconds...")
                 time.sleep(30)
-                subprocess.run([
-                    'powershell', '-Command',
-                    "Add-Type -Assembly System.Windows.Forms; "
-                    "[System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)"
-                ])
-                raise SystemExit(f"Reached {lure_limit} lure limit. Computer put to sleep.")
+                subprocess.run(["shutdown", "/s", "/t", "0"])
+                raise SystemExit(f"Reached {lure_limit} lure limit. Computer shutdown initiated.")
 
 
 s_yem     = 0
