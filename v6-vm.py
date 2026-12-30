@@ -11,8 +11,6 @@ import subprocess
 from mss import mss
 from pynput import keyboard
 
-pyautogui.PAUSE = 0  # default is 0.1 s of sleep after every key press/release
-
 # ─── Load config ────────────────────────────────────────────────────────────
 _cfg_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
 with open(_cfg_path, "r", encoding="utf-8") as _f:
@@ -75,7 +73,6 @@ def guvenli_tikla(x, y):
     sapma_x = x + random.randint(-8, 8)
     sapma_y = y + random.randint(-6, 6)
     pyautogui.moveTo(sapma_x, sapma_y, duration=random.uniform(0.08, 0.14))
-    time.sleep(0.05)  # PAUSE=0 iken oyunun imleci görmesi için
     pyautogui.mouseDown()
     time.sleep(random.uniform(0.08, 0.15))
     pyautogui.mouseUp()
@@ -283,7 +280,16 @@ class SingleShot:
 
 
 def play_minigame(sct, fixed_box_w):
-    sct = SingleShot(sct)
+    # PAUSE=0 only during the minigame, everything else keeps v5 timing
+    old_pause = pyautogui.PAUSE
+    pyautogui.PAUSE = 0
+    try:
+        return _minigame_loop(SingleShot(sct), fixed_box_w)
+    finally:
+        pyautogui.PAUSE = old_pause
+
+
+def _minigame_loop(sct, fixed_box_w):
     box_lower = np.array([40, 100, 100])
     box_upper = np.array([80, 255, 255])
 
@@ -465,7 +471,7 @@ def save_stats(duration_seconds, lures_used, fish_caught):
         script_dir   = os.path.dirname(os.path.abspath(__file__))
         filepath     = os.path.join(script_dir, filename)
         with open(filepath, "w", encoding="utf-8") as f:
-            f.write("=== FishBot V7 Statistics Report ===\n")
+            f.write("=== FishBot V5 Statistics Report ===\n")
             f.write(f"Date/Time     : {timestamp}\n")
             f.write(f"Runtime       : {duration_min} min {duration_sec} sec\n")
             f.write(f"Lures Used    : {lures_used}\n")
@@ -489,11 +495,8 @@ def main():
     global templates
 
     for key, fname in image_files.items():
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), fname)
-        if os.path.exists(path):
-            templates[key] = cv2.imread(path)
-        else:
-            print(f"WARNING: {fname} not found!")
+        if os.path.exists(fname):
+            templates[key] = cv2.imread(fname)
 
     while True:
         try:
@@ -513,7 +516,7 @@ def main():
     yem_atma_noktasi = (int(x), int(y))
     print(f"Casting point: {yem_atma_noktasi}")
 
-    print("\nSystem Active (V7 - Auto-recovery enabled).")
+    print("\nSystem Active (V5 - Auto-recovery enabled).")
     time.sleep(1)
 
     box_lower = np.array([40, 100, 100])
@@ -528,14 +531,6 @@ def main():
         print(f"System running. Target: {lure_limit} lures.")
         last_take_time = time.time()
         while True:
-            if s_yem >= lure_limit:
-                print(f"\n[DONE] Reached {lure_limit} lure limit. Closing game...")
-                os.system("taskkill /f /im PixelWorlds.exe")
-                print("Computer will shutdown in 30 seconds...")
-                time.sleep(30)
-                subprocess.run(["shutdown", "/s", "/t", "0"])
-                raise SystemExit(f"Reached {lure_limit} lure limit. Computer shutdown initiated.")
-
             pyautogui.keyUp('a')
             pyautogui.keyUp('d')
 
@@ -717,6 +712,14 @@ def main():
                 time.sleep(0.05)
 
             time.sleep(random.uniform(1.5, 2.4))
+
+            if s_yem >= lure_limit:
+                print(f"\n[DONE] Reached {lure_limit} lure limit. Closing game...")
+                os.system("taskkill /f /im PixelWorlds.exe")
+                print("Computer will shutdown in 30 seconds...")
+                time.sleep(30)
+                subprocess.run(["shutdown", "/s", "/t", "0"])
+                raise SystemExit(f"Reached {lure_limit} lure limit. Computer shutdown initiated.")
 
 
 s_yem     = 0
