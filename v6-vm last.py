@@ -5,10 +5,13 @@ import time
 import random
 import os
 import json
+import math
 import traceback
 import subprocess
 from mss import mss
 from pynput import keyboard
+
+pyautogui.PAUSE = 0  # default is 0.1 s of sleep after every key press/release
 
 # ─── Load config ────────────────────────────────────────────────────────────
 _cfg_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
@@ -38,11 +41,20 @@ ERROR_MARGIN_NORMAL = _err["normal_fish"]
 ERROR_MARGIN_GREEN  = _err["green_fish"]
 
 _off = _cfg["offsets"]
-BOX_CENTER_OFFSET  = _off["box_center"]
+BOX_CENTER_OFFSET  = 0  # measured on VM recordings, config value (used by v5) was ~15 px too far right
 FISH_CENTER_OFFSET = _off["fish_center"]
 # ────────────────────────────────────────────────────────────────────────────
 
 yem_atma_noktasi = None
+
+# ─── Kontrol hissi ayarları (saniye cinsinden, FPS'ten bağımsız) ────────────
+SMOOTH_TAU      = 0.05   # balık konumu yumuşatma; büyüdükçe daha yumuşak ama gecikmeli
+LEAD_TIME       = 0.08   # balığın ne kadar ilerisi hedeflenecek
+MAX_LEAD_PX     = 50
+VELOCITY_WINDOW = 0.08   # hız bu süre üzerinden ölçülür
+FISH_LOST_HOLD  = 0.20   # balık kaybolursa son yön bu kadar korunur
+STOP_RATIO      = 0.5    # tuş, hata payının bu oranına inince bırakılır
+MIN_KEY_HOLD    = 0.08   # yön değişmeden önce en kısa basılı tutma
 
 morph_kernel  = np.ones((3, 3), np.uint8)
 templates = {}
@@ -63,6 +75,7 @@ def guvenli_tikla(x, y):
     sapma_x = x + random.randint(-8, 8)
     sapma_y = y + random.randint(-6, 6)
     pyautogui.moveTo(sapma_x, sapma_y, duration=random.uniform(0.08, 0.14))
+    time.sleep(0.05)  # PAUSE=0 iken oyunun imleci görmesi için
     pyautogui.mouseDown()
     time.sleep(random.uniform(0.08, 0.15))
     pyautogui.mouseUp()
@@ -148,11 +161,7 @@ def get_fish_center(hsv_img, last_x):
         if valid_c:
             valid_c = sorted(valid_c, key=cv2.contourArea, reverse=True)
             x, _, w, _ = cv2.boundingRect(valid_c[0])
-            current_x  = x + (w // 2)
-            if last_x is None:
-                center_x = current_x
-            else:
-                center_x = int(last_x * 0.25 + current_x * 0.75)
+            center_x = x + (w // 2)
     return center_x, mask
 
 
@@ -160,26 +169,37 @@ GREEN_FISH_LOWER = np.array([19, 230, 2])
 GREEN_FISH_UPPER = np.array([23, 234, 6])
 GREEN_FISH_MIN_PIXELS = 15
 GREEN_FISH_WIDTH = 54
+GREEN_FISH_MIN_BLOB = 5
 GREEN_FISH_FULL_MIN = 48
 
 
 def get_green_fish_center_color(bgr_img, last_x, box_x):
     mask = cv2.inRange(bgr_img, GREEN_FISH_LOWER, GREEN_FISH_UPPER)
-    _, xs = np.nonzero(mask)
+    # Drop tiny specks (arrow edges can match the color), they would be read as fish ends
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    big = np.flatnonzero(stats[:, cv2.CC_STAT_AREA] >= GREEN_FISH_MIN_BLOB)
+    _, xs = np.nonzero(np.isin(labels, big[big != 0]))
     if len(xs) < GREEN_FISH_MIN_PIXELS:
         return None
     left, right = int(xs.min()), int(xs.max())
     current_x = (left + right) // 2
 
+    # Wider than the fish: something else matched the color, skip this frame
+    if right - left + 1 > GREEN_FISH_WIDTH + 8:
+        return None
+
     # Only one end can be under an arrow: the one on the same side of the box as the fish
     ref_x = box_x if box_x is not None else last_x
     if right - left + 1 < GREEN_FISH_FULL_MIN and ref_x is not None:
         half = GREEN_FISH_WIDTH // 2
-        current_x = left + half if current_x > ref_x else right - half
+        from_left, from_right = left + half, right - half
+        if last_x is not None and abs(current_x - ref_x) < 15:
+            # Near the box center the side test flips between frames: stay near the last position
+            current_x = min((from_left, from_right), key=lambda c: abs(c - last_x))
+        else:
+            current_x = from_left if current_x > ref_x else from_right
 
-    if last_x is None:
-        return current_x
-    return int(last_x * 0.25 + current_x * 0.75)
+    return current_x
 
 
 def recovery_mode(sct):
@@ -244,7 +264,26 @@ def launch_and_recover():
     recovery_mode(None)
 
 
+class SingleShot:
+    """Takes one screenshot per loop (when the net region is read) and cuts every region from it."""
+    def __init__(self, sct):
+        self.sct = sct
+        self.full = None
+        parts = (roi_net, roi_take, roi_land, roi_kutu, roi_balik)
+        top, left = min(r["top"] for r in parts), min(r["left"] for r in parts)
+        self.area = {"top": top, "left": left,
+                     "width": max(r["left"] + r["width"] for r in parts) - left,
+                     "height": max(r["top"] + r["height"] for r in parts) - top}
+
+    def grab(self, region):
+        if region is roi_net or self.full is None:
+            self.full = np.array(self.sct.grab(self.area))
+        y, x = region["top"] - self.area["top"], region["left"] - self.area["left"]
+        return self.full[y:y + region["height"], x:x + region["width"]]
+
+
 def play_minigame(sct, fixed_box_w):
+    sct = SingleShot(sct)
     box_lower = np.array([40, 100, 100])
     box_upper = np.array([80, 255, 255])
 
@@ -253,7 +292,8 @@ def play_minigame(sct, fixed_box_w):
     last_fish_local = None
     fish_history    = []
     loss_counter    = 0
-    fish_lost_frame = 0
+    smooth_x        = None
+    last_seen_time  = None
     target_dir      = None
     net_pending     = False
     w_press_time    = None
@@ -320,35 +360,45 @@ def play_minigame(sct, fixed_box_w):
         fish_global = fish_center_local + roi_balik["left"] if fish_center_local is not None else None
 
         if fish_center_local is not None:
-            fish_lost_frame  = 0
-            last_fish_local  = fish_center_local
-            fish_history.append(fish_global)
+            now = time.perf_counter()
+            if smooth_x is None:
+                smooth_x = float(fish_global)
+            else:
+                alpha = 1.0 - math.exp(-(now - last_seen_time) / SMOOTH_TAU)
+                smooth_x += alpha * (fish_global - smooth_x)
+            last_seen_time  = now
+            last_fish_local = int(round(smooth_x)) - roi_balik["left"]
 
-            if len(fish_history) > 4:
+            fish_history.append((now, smooth_x))
+            while len(fish_history) > 2 and now - fish_history[0][0] > VELOCITY_WINDOW:
                 fish_history.pop(0)
 
-            fish_velocity = fish_history[-1] - fish_history[-2] if len(fish_history) >= 2 else 0
-            fish_velocity = max(min(fish_velocity, 25), -25)
-            lead          = 0 if green_active else 2
-            target_x      = fish_global + int(fish_velocity * lead)
+            t0, x0 = fish_history[0]
+            velocity = (smooth_x - x0) / (now - t0) if now > t0 else 0.0  # px/s
+            lead_px  = max(min(velocity * LEAD_TIME, MAX_LEAD_PX), -MAX_LEAD_PX)
+            target_x = smooth_x + lead_px
 
             if box_global is not None:
                 error      = target_x - box_global
                 error_margin = ERROR_MARGIN_GREEN if green_active else ERROR_MARGIN_NORMAL
 
+                stop_margin = error_margin * STOP_RATIO
                 if error < -error_margin:
                     target_dir = 'a'
                 elif error > error_margin:
                     target_dir = 'd'
+                elif target_dir == 'a' and error < -stop_margin:
+                    pass
+                elif target_dir == 'd' and error > stop_margin:
+                    pass
                 else:
                     target_dir = None
             else:
                 target_dir = None
-        else:
-            fish_lost_frame += 1
-            if fish_lost_frame > 4:
-                target_dir = None
-                fish_history.clear()
+        elif last_seen_time is None or time.perf_counter() - last_seen_time > FISH_LOST_HOLD:
+            target_dir = None
+            smooth_x   = None
+            fish_history.clear()
 
         # Net + hata payı kontrolü: net görünüyor ve balık kutunun içindeyse w bas
         if net_pending and w_press_time is None and box_global is not None and fish_global is not None:
@@ -363,13 +413,17 @@ def play_minigame(sct, fixed_box_w):
                 pyautogui.keyUp('w')
                 w_press_time = time.time()
 
-        if target_dir:
-            if active_key != target_dir:
+        wanted_dir = target_dir
+        if active_key and wanted_dir != active_key and time.time() - key_press_time < MIN_KEY_HOLD:
+            wanted_dir = active_key
+
+        if wanted_dir:
+            if active_key != wanted_dir:
                 if active_key:
                     pyautogui.keyUp(active_key)
                     time.sleep(random.uniform(0.03, 0.09))
-                pyautogui.keyDown(target_dir)
-                active_key     = target_dir
+                pyautogui.keyDown(wanted_dir)
+                active_key     = wanted_dir
                 key_press_time = time.time()
             else:
                 hold_limit = random.uniform(0.4, 0.65) if green_active else random.uniform(1.8, 2.5)
@@ -411,7 +465,7 @@ def save_stats(duration_seconds, lures_used, fish_caught):
         script_dir   = os.path.dirname(os.path.abspath(__file__))
         filepath     = os.path.join(script_dir, filename)
         with open(filepath, "w", encoding="utf-8") as f:
-            f.write("=== FishBot V5 Statistics Report ===\n")
+            f.write("=== FishBot V7 Statistics Report ===\n")
             f.write(f"Date/Time     : {timestamp}\n")
             f.write(f"Runtime       : {duration_min} min {duration_sec} sec\n")
             f.write(f"Lures Used    : {lures_used}\n")
@@ -435,8 +489,11 @@ def main():
     global templates
 
     for key, fname in image_files.items():
-        if os.path.exists(fname):
-            templates[key] = cv2.imread(fname)
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), fname)
+        if os.path.exists(path):
+            templates[key] = cv2.imread(path)
+        else:
+            print(f"WARNING: {fname} not found!")
 
     while True:
         try:
@@ -456,7 +513,7 @@ def main():
     yem_atma_noktasi = (int(x), int(y))
     print(f"Casting point: {yem_atma_noktasi}")
 
-    print("\nSystem Active (V5 - Auto-recovery enabled).")
+    print("\nSystem Active (V7 - Auto-recovery enabled).")
     time.sleep(1)
 
     box_lower = np.array([40, 100, 100])
@@ -471,6 +528,14 @@ def main():
         print(f"System running. Target: {lure_limit} lures.")
         last_take_time = time.time()
         while True:
+            if s_yem >= lure_limit:
+                print(f"\n[DONE] Reached {lure_limit} lure limit. Closing game...")
+                os.system("taskkill /f /im PixelWorlds.exe")
+                print("Computer will shutdown in 30 seconds...")
+                time.sleep(30)
+                subprocess.run(["shutdown", "/s", "/t", "0"])
+                raise SystemExit(f"Reached {lure_limit} lure limit. Computer shutdown initiated.")
+
             pyautogui.keyUp('a')
             pyautogui.keyUp('d')
 
@@ -652,14 +717,6 @@ def main():
                 time.sleep(0.05)
 
             time.sleep(random.uniform(1.5, 2.4))
-
-            if s_yem >= lure_limit:
-                print(f"\n[DONE] Reached {lure_limit} lure limit. Closing game...")
-                os.system("taskkill /f /im PixelWorlds.exe")
-                print("Computer will shutdown in 30 seconds...")
-                time.sleep(30)
-                subprocess.run(["shutdown", "/s", "/t", "0"])
-                raise SystemExit(f"Reached {lure_limit} lure limit. Computer shutdown initiated.")
 
 
 s_yem     = 0
