@@ -395,6 +395,19 @@ def play_minigame(sct, fixed_box_w):
     return False
 
 
+NO_TAKE_TIMEOUT = 240
+
+
+def restart_game():
+    print("\n[CRITICAL] Stuck detected!")
+    print("[CRITICAL] Closing Pixel Worlds...")
+    os.system("taskkill /f /im PixelWorlds.exe")
+    print("[CRITICAL] Waiting 10 seconds before relaunch...")
+    time.sleep(10.0)
+    
+    launch_and_recover()
+
+
 def save_stats(duration_seconds, lures_used, fish_caught):
     try:
         duration_min = int(duration_seconds // 60)
@@ -473,9 +486,11 @@ def main():
     s_yem     = 0
     s_tutulan = 0
     world_miss_counter = 0
+    world_seen_counter = 0
 
     with mss() as sct:
         print(f"System running. Target: {lure_limit} lures.")
+        last_take_time = time.time()
         while True:
             pyautogui.keyUp('a')
             pyautogui.keyUp('d')
@@ -486,6 +501,15 @@ def main():
             last_strike_time  = time.time()
 
             while True:
+                if time.time() - last_take_time >= NO_TAKE_TIMEOUT:
+                    print(f"\n[CRITICAL] No take for {NO_TAKE_TIMEOUT} seconds!")
+                    restart_game()
+                    world_miss_counter = 0
+                    world_seen_counter = 0
+                    last_take_time     = time.time()
+                    last_strike_time   = time.time()
+                    guvenli_tikla(yem_atma_noktasi[0], yem_atma_noktasi[1])
+
                 loop_start    = time.time()
                 click1_done   = False
                 click2_done   = False
@@ -520,6 +544,7 @@ def main():
                         time.sleep(random.uniform(0.04, 0.10))
                         pyautogui.keyUp('w')
                         strike_found = True
+                        world_seen_counter = 0
                         break
                     time.sleep(random.uniform(0.04, 0.07))
 
@@ -527,6 +552,7 @@ def main():
                     break
 
                 if time.time() - last_strike_time >= NO_STRIKE_TIMEOUT:
+                    recovery_start = time.time()
                     print("\n[RECOVERY] No strike for timeout period, scanning for world screen...")
                     guvenli_tikla(*EMPTY_AREA_CLICK)
                     time.sleep(1.0)
@@ -546,24 +572,28 @@ def main():
                         time.sleep(0.5)
 
                     if disconnect_found:
-                        world_miss_counter = 0
-                        print("[RECOVERY] World screen detected, starting recovery...")
-                        recovery_mode(sct)
+                        world_seen_counter += 1
+                        if world_seen_counter < 2:
+                            world_miss_counter = 0
+                            print("[RECOVERY] World screen detected, starting recovery...")
+                            recovery_mode(sct)
+                        else:
+                            print("[RECOVERY] World screen seen twice without a strike.")
+                            world_seen_counter = 0
+                            world_miss_counter = 3
                     else:
                         world_miss_counter += 1
                         print(f"[RECOVERY] World screen not found. ({world_miss_counter}/3)")
-                        if world_miss_counter >= 3:
-                            print("\n[CRITICAL] World screen not found 3 times in a row!")
-                            print("[CRITICAL] Closing Pixel Worlds...")
-                            os.system("taskkill /f /im PixelWorlds.exe")
-                            print("[CRITICAL] Waiting 10 seconds before relaunch...")
-                            time.sleep(10.0)
 
-                            launch_and_recover()
+                    if world_miss_counter >= 3:
+                        restart_game()
 
-                            world_miss_counter = 0
-                            last_strike_time   = time.time()
+                        world_miss_counter = 0
+                        world_seen_counter = 0
+                        last_take_time     = time.time()
+                        recovery_start     = time.time()
 
+                    last_take_time  += time.time() - recovery_start
                     last_strike_time = time.time()
                     guvenli_tikla(yem_atma_noktasi[0], yem_atma_noktasi[1])
                 else:
@@ -627,6 +657,8 @@ def main():
                         take_first_seen = time.time()
                     elif time.time() - take_first_seen >= 0.7:
                         s_tutulan += 1
+                        last_take_time     = time.time()
+                        world_seen_counter = 0
                         print(f"\r[Lures: {s_yem}] Caught: {s_tutulan}   ", end='', flush=True)
                         time.sleep(random.uniform(0.1, 0.3))
                         pyautogui.keyDown('esc')
