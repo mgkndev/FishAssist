@@ -329,7 +329,8 @@ def play_minigame(sct, fixed_box_w):
 
             fish_velocity = fish_history[-1] - fish_history[-2] if len(fish_history) >= 2 else 0
             fish_velocity = max(min(fish_velocity, 25), -25)
-            target_x      = fish_global + int(fish_velocity * 2)
+            lead          = 0 if green_active else 2
+            target_x      = fish_global + int(fish_velocity * lead)
 
             if box_global is not None:
                 error      = target_x - box_global
