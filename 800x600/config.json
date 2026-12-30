@@ -1,0 +1,74 @@
+{
+  "_comment": "FishBot V5 Configuration File - Edit values here, no need to touch the main script.",
+  "world1": "your world",
+  "world2": "your world",
+  "recovery": {
+    "no_strike_timeout_seconds": 60,
+    "enter_world_click": {
+      "x": 400,
+      "y": 278
+    },
+    "world_confirm_click": {
+      "x": 310,
+      "y": 387
+    },
+    "empty_area_click": {
+      "x": 718,
+      "y": 292
+    }
+  },
+  "roi": {
+    "strike": {
+      "top": 136,
+      "left": 309,
+      "width": 176,
+      "height": 72
+    },
+    "box": {
+      "top": 71,
+      "left": 112,
+      "width": 569,
+      "height": 7
+    },
+    "fish": {
+      "top": 79,
+      "left": 113,
+      "width": 568,
+      "height": 33
+    },
+    "land": {
+      "top": 0,
+      "left": 188,
+      "width": 390,
+      "height": 66
+    },
+    "net": {
+      "top": 126,
+      "left": 593,
+      "width": 47,
+      "height": 37
+    },
+    "take": {
+      "top": 448,
+      "left": 310,
+      "width": 179,
+      "height": 53
+    },
+    "world": {
+      "top": 495,
+      "left": 319,
+      "width": 157,
+      "height": 104
+    }
+  },
+  "error_margin": {
+    "normal_fish": 10,
+    "green_fish": 21
+  },
+  "_forerrormargin": "These values represent the bot’s tolerance range—in other words, how far the fish is allowed to move away from the center of the box. For strong lines, you can lower this value; however, if you lower it too much, even the slightest movement of the fish will trigger a reaction, increasing the vibration.",
+  "offsets": {
+    "box_center": 16,
+    "fish_center": 0
+  },
+  "_foroffsets": "If the bot cannot properly center the box, the issue may be with either box detection or fish detection. Determine which one is causing the offset before making adjustments. If your green_fish.png template was cropped perfectly, the issue is usually with the box center rather than the fish center. A positive value (default: 16, works perfectly for me but better find your best) makes the bot treat the box center as slightly further to the right, while a negative value makes it treat the box center as slightly further to the left. To verify whether the box center is misaligned, test using a Superior Rod and observe the fish's position inside the box while the bot is tracking it. If the fish consistently hugs the left or right side of the box instead of staying near the center, the box center is likely offset and should be adjusted."
+}
